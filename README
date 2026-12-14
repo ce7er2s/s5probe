@@ -1,0 +1,74 @@
+s5probe - active SOCKS5 capability scanner
+
+SYNOPSIS
+    s5probe [-psjqvVh] [-u USER:PASS] [-t DURATION] [-P PORT] [-m MODE]
+            [--self-v4 IP] [--self-v6 IP] [--self-fqdn DOMAIN]
+            [--pub-v4 IP] [--pub-v6 IP] [--pub-fqdn DOMAIN]
+            [--completion SHELL] [socks5://][USER:PASS@]HOST[:PORT]
+
+DESCRIPTION
+    s5probe audits a SOCKS5 server (RFC 1928, RFC 1929) by probing supported
+    authentication methods and executing a 3x3 capability matrix:
+
+        Methods : CONNECT (0x01), BIND (0x02), UDP ASSOCIATE (0x03)
+        Targets : IPv4 (0x01), IPv6 (0x04), FQDN (0x03)
+
+PROBE STRATEGIES (-m / --mode)
+    auto (default)
+        1. loopback: if the proxy is on a local address, s5probe opens local
+           TCP/UDP listeners (127.0.0.1, ::1, localhost) and verifies token
+           round-trip through the proxy.
+        2. subnet-self: if the proxy shares a local subnet and can connect
+           back to our interface IP, s5probe uses local listeners on that IP.
+        3. public-fallback: for remote proxies behind NAT/WAN:
+           - CONNECT   -> HTTP HEAD /generate_204 (Cloudflare endpoints)
+           - UDP_ASSOC -> DNS A query on 53/udp with random nonce label
+           - BIND      -> direct TCP dial to BND.ADDR:BND.PORT on the proxy
+
+    local
+        Force local listener probes.
+
+    public
+        Force public endpoints even when testing a local proxy.
+
+OPTIONS
+    -u, --user USER:PASS     Credentials for RFC 1929 auth
+    -t, --timeout DURATION   Per-operation network timeout (default 3s)
+    -P, --port PORT          Preferred local base port for self-probes
+    -p, --parallel           Run 3x3 matrix concurrently (default)
+    -s, --sequential         Run 3x3 matrix sequentially
+    -m, --mode MODE          Strategy: auto, local, public (default auto)
+        --self-v4 IP         Override local IPv4 for self-probing
+        --self-v6 IP         Override local IPv6 for self-probing
+        --self-fqdn DOMAIN   Override local FQDN for self-probing
+        --pub-v4 IP          Override public IPv4 endpoint
+        --pub-v6 IP          Override public IPv6 endpoint
+        --pub-fqdn DOMAIN    Override public FQDN endpoint
+    -j, --json               Format output as JSON
+    -q, --quiet              Suppress output, return exit code only
+    -v, --verbose            Show probe mechanism and bound relay addresses
+        --completion SHELL   Print completion script (bash|zsh|fish|powershell)
+    -V, --version            Print version and exit
+        --usage              Print short usage and exit
+    -h, --help               Print help and exit
+
+BUILD
+    go build -o s5probe .
+    go test ./...
+
+EXAMPLES
+    s5probe 127.0.0.1:1080
+    s5probe -v -P 10033 socks5://alice:secret@192.168.1.10:1080
+    s5probe -m public 127.0.0.1:50055
+    s5probe -sj 10.0.0.1:1080
+
+COMPLETION
+    bash       : source <(s5probe --completion bash)
+    zsh        : source <(s5probe --completion zsh)
+    fish       : s5probe --completion fish | source
+    powershell : s5probe --completion powershell | Out-String | Invoke-Expression
+
+EXIT STATUS
+    0   All executed probes passed
+    1   One or more capability/auth probes failed
+    2   Usage error or proxy unreachable

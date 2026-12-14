@@ -24,24 +24,59 @@ const (
 )
 
 type cliOptions struct {
-	auth     string
-	timeout  time.Duration
-	port     int
-	parallel bool
-	mode     string
-	selfV4   string
-	selfV6   string
-	selfFQDN string
-	pubV4    string
-	pubV6    string
-	pubFQDN  string
-	jsonOut  bool
-	quiet    bool
-	verbose  bool
-	version  bool
-	usage    bool
-	help     bool
+	auth       string
+	timeout    time.Duration
+	port       int
+	parallel   bool
+	sequential bool
+	mode       string
+	selfV4     string
+	selfV6     string
+	selfFQDN   string
+	pubV4      string
+	pubV6      string
+	pubFQDN    string
+	jsonOut    bool
+	quiet      bool
+	verbose    bool
+	version    bool
+	usage      bool
+	help       bool
 }
+
+var (
+	shortBoolFlags = map[byte]bool{
+		'p': true,
+		's': true,
+		'j': true,
+		'q': true,
+		'v': true,
+		'V': true,
+		'h': true,
+	}
+	shortValueFlags = map[byte]bool{
+		'u': true,
+		't': true,
+		'P': true,
+		'm': true,
+	}
+	longValueFlags = map[string]bool{
+		"u":         true,
+		"user":      true,
+		"t":         true,
+		"timeout":   true,
+		"P":         true,
+		"port":      true,
+		"m":         true,
+		"mode":      true,
+		"self-v4":   true,
+		"self-v6":   true,
+		"self-fqdn": true,
+		"pub-v4":    true,
+		"pub-v6":    true,
+		"pub-fqdn":  true,
+	}
+)
 
 func main() {
 	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
@@ -59,8 +94,10 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	fs.DurationVar(&opts.timeout, "timeout", 3*time.Second, "")
 	fs.IntVar(&opts.port, "P", 0, "")
 	fs.IntVar(&opts.port, "port", 0, "")
-	fs.BoolVar(&opts.parallel, "p", false, "")
-	fs.BoolVar(&opts.parallel, "parallel", false, "")
+	fs.BoolVar(&opts.parallel, "p", true, "")
+	fs.BoolVar(&opts.parallel, "parallel", true, "")
+	fs.BoolVar(&opts.sequential, "s", false, "")
+	fs.BoolVar(&opts.sequential, "sequential", false, "")
 	fs.StringVar(&opts.mode, "m", string(ModeAuto), "")
 	fs.StringVar(&opts.mode, "mode", string(ModeAuto), "")
 	fs.StringVar(&opts.selfV4, "self-v4", "", "")
@@ -81,7 +118,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.help, "h", false, "")
 	fs.BoolVar(&opts.help, "help", false, "")
 
-	if err := fs.Parse(args); err != nil {
+	normArgs := normalizeGNUArgs(args)
+	if err := fs.Parse(normArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(stdout)
 			return exitOK
@@ -128,6 +166,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	parallel := opts.parallel && !opts.sequential
+
 	cfg := ProbeConfig{
 		ProxyAddr:  proxyAddr,
 		ProxyHost:  proxyHost,
@@ -143,13 +183,13 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		PublicFQDN: opts.pubFQDN,
 		HTTPPort:   80,
 		DNSPort:    53,
-		Parallel:   opts.parallel,
+		Parallel:   parallel,
 	}
 
 	report, err := BuildReport(cfg)
 	if err != nil {
 		if opts.jsonOut {
-			_ = json.NewEncoder(stdout).Encode( map[string]any{
+			_ = json.NewEncoder(stdout).Encode(map[string]any{
 				"target": cfg.ProxyAddr,
 				"error":  err.Error(),
 			})
@@ -174,6 +214,100 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	return exitOK
+}
+
+// normalizeGNUArgs expands combined short flags (e.g. -vjp, -mpublic) and permutes
+// flags before positional arguments so standard library flag.FlagSet can parse them.
+func normalizeGNUArgs(args []string) []string {
+	var flags []string
+	var pos []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			pos = append(pos, arg)
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			flags = append(flags, arg)
+			name := strings.TrimPrefix(arg, "--")
+			if !strings.Contains(name, "=") && longValueFlags[name] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+
+		// Single-dash token: check if it's a known long flag passed as -version / -usage / -self-v4
+		trimmed := strings.TrimPrefix(arg, "-")
+		eqIdx := strings.IndexByte(trimmed, '=')
+		flagKey := trimmed
+		if eqIdx != -1 {
+			flagKey = trimmed[:eqIdx]
+		}
+		if len(flagKey) > 1 && isKnownLongFlag(flagKey) {
+			flags = append(flags, arg)
+			if eqIdx == -1 && longValueFlags[flagKey] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+
+		// Expand clustered short options: -vjp, -uadmin:pass, -mpublic, -P10033
+		expanded, consumedNext := expandShortCluster(trimmed, args, i)
+		flags = append(flags, expanded...)
+		if consumedNext {
+			i++
+		}
+	}
+
+	return append(flags, pos...)
+}
+
+func isKnownLongFlag(name string) bool {
+	if longValueFlags[name] {
+		return true
+	}
+	switch name {
+	case "parallel", "sequential", "json", "quiet", "verbose", "version", "usage", "help":
+		return true
+	default:
+		return false
+	}
+}
+
+func expandShortCluster(cluster string, args []string, idx int) ([]string, bool) {
+	var out []string
+	for j := 0; j < len(cluster); j++ {
+		ch := cluster[j]
+		if shortBoolFlags[ch] {
+			out = append(out, "-"+string(ch))
+			continue
+		}
+		if shortValueFlags[ch] {
+			out = append(out, "-"+string(ch))
+			rest := cluster[j+1:]
+			rest = strings.TrimPrefix(rest, "=")
+			if rest != "" {
+				out = append(out, rest)
+				return out, false
+			}
+			if idx+1 < len(args) {
+				out = append(out, args[idx+1])
+				return out, true
+			}
+			return out, false
+		}
+		// Unknown short option: pass through so flag.FlagSet reports standard error
+		out = append(out, "-"+cluster[j:])
+		return out, false
+	}
+	return out, false
 }
 
 func parseTargetSpec(rawTarget, authFlag string) (proxyAddr, proxyHost string, creds Credentials, err error) {
@@ -279,11 +413,11 @@ func printVersion(w io.Writer) {
 }
 
 func printShortUsage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s [-pjqvVh] [-u USER:PASS] [-t DURATION] [-P PORT] [-m MODE]\n", progName)
+	fmt.Fprintf(w, "Usage: %s [-psjqvVh] [-u USER:PASS] [-t DURATION] [-P PORT] [-m MODE]\n", progName)
 	fmt.Fprintf(w, "       [--self-v4 IP] [--self-v6 IP] [--self-fqdn DOMAIN]\n")
 	fmt.Fprintf(w, "       [--pub-v4 IP] [--pub-v6 IP] [--pub-fqdn DOMAIN]\n")
-	fmt.Fprintf(w, "       [--json] [--quiet] [--verbose] [--version] [--usage] [--help]\n")
-	fmt.Fprintf(w, "       [socks5://][USER:PASS@]HOST[:PORT]\n")
+	fmt.Fprintf(w, "       [--parallel] [--sequential] [--json] [--quiet] [--verbose]\n")
+	fmt.Fprintf(w, "       [--version] [--usage] [--help] [socks5://][USER:PASS@]HOST[:PORT]\n")
 }
 
 func printHelp(w io.Writer) {
@@ -293,7 +427,8 @@ func printHelp(w io.Writer) {
 	fmt.Fprintf(w, "  -u, --user USER:PASS     credentials for RFC 1929 username/password auth\n")
 	fmt.Fprintf(w, "  -t, --timeout DURATION   per-operation network timeout (default 3s)\n")
 	fmt.Fprintf(w, "  -P, --port PORT          preferred local base port for self-probes (e.g. 10033)\n")
-	fmt.Fprintf(w, "  -p, --parallel           execute 3x3 probe matrix concurrently\n")
+	fmt.Fprintf(w, "  -p, --parallel           execute 3x3 probe matrix concurrently (default)\n")
+	fmt.Fprintf(w, "  -s, --sequential         execute 3x3 probe matrix sequentially\n")
 	fmt.Fprintf(w, "  -m, --mode MODE          probe strategy: auto, local, public (default auto)\n")
 	fmt.Fprintf(w, "      --self-v4 IP         override local IPv4 address for self-probing\n")
 	fmt.Fprintf(w, "      --self-v6 IP         override local IPv6 address for self-probing\n")

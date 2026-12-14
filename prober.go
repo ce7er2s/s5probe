@@ -532,7 +532,7 @@ func runPublicConnectProbe(proxyAddr string, creds Credentials, atyp byte, host 
 	buf := make([]byte, 64)
 	n, err := io.ReadAtLeast(conn, buf, 12)
 	if err != nil {
-		res.Reason = "http_read_err"
+		res.Reason = "http_" + classifyErr(err)
 		return res
 	}
 	if !bytes.HasPrefix(buf[:n], []byte("HTTP/1.")) {
@@ -872,23 +872,38 @@ func classifyErr(err error) string {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return "timeout"
 	}
-	msg := err.Error()
+	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "EOF"):
+	case strings.Contains(msg, "eof"):
 		return "eof"
 	case strings.Contains(msg, "refused"):
 		return "conn_refused"
-	case strings.Contains(msg, "reset"):
+	case strings.Contains(msg, "reset") || strings.Contains(msg, "forcibly closed"):
 		return "conn_reset"
+	case strings.Contains(msg, "aborted"):
+		return "conn_aborted"
+	case strings.Contains(msg, "broken pipe"):
+		return "broken_pipe"
 	case strings.Contains(msg, "unreachable"):
 		return "unreachable"
+	case strings.Contains(msg, "no such host"):
+		return "dns_nxdomain"
 	case strings.Contains(msg, "no acceptable"):
 		return "auth_no_acceptable"
 	case strings.Contains(msg, "auth rejected"):
 		return "auth_rejected"
 	case strings.Contains(msg, "requires user/pass"):
 		return "auth_required"
+	case strings.Contains(msg, "reply_hdr"):
+		return "reply_hdr_err"
+	case strings.Contains(msg, "reply_addr"):
+		return "reply_addr_err"
+	case strings.Contains(msg, "bad_socks_ver"):
+		return "bad_socks_ver"
 	default:
-		return msg
+		if len(msg) > 24 {
+			return "io_error"
+		}
+		return strings.ReplaceAll(msg, " ", "_")
 	}
 }

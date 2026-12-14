@@ -490,3 +490,48 @@ func TestGNUFlagsHelpUsageVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestClusteredFlagsAndTruncatedReply(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 32)
+				_, _ = conn.Read(buf)
+				_, _ = conn.Write([]byte{Version5, AuthNoAuth})
+				n, err := conn.Read(buf)
+				if err != nil || n < 2 {
+					return
+				}
+				// Send truncated 2-byte error reply {0x05, 0x07} without BND.ADDR and immediately close
+				_, _ = conn.Write([]byte{Version5, RepCmdNotSupported})
+			}(c)
+		}
+	}()
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI([]string{"-sj", "-mpublic", ln.Addr().String()}, &stdout, &stderr)
+	if code != exitFail {
+		t.Fatalf("expected exit 1, got %d; stderr=%s", code, stderr.String())
+	}
+
+	var rep MatrixReport
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	for _, c := range rep.Cells {
+		if c.Reason != "cmd_not_supported" {
+			t.Errorf("expected truncated reply to still parse as cmd_not_supported, got %q", c.Reason)
+		}
+	}
+}

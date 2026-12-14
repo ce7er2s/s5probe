@@ -234,15 +234,22 @@ func SendSocksCommand(rw io.ReadWriter, cmd byte, target SocksAddr) (SocksReply,
 
 func ReadSocksReply(r io.Reader) (SocksReply, error) {
 	var hdr [3]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return SocksReply{}, fmt.Errorf("read reply header: %w", err)
+	n, err := io.ReadFull(r, hdr[:])
+	if err != nil {
+		if n >= 2 && hdr[0] == Version5 && hdr[1] != RepSuccess {
+			return SocksReply{Ver: hdr[0], Rep: hdr[1]}, nil
+		}
+		return SocksReply{}, fmt.Errorf("reply_hdr: %w", err)
 	}
 	if hdr[0] != Version5 {
-		return SocksReply{}, fmt.Errorf("unexpected SOCKS version 0x%02x", hdr[0])
+		return SocksReply{}, fmt.Errorf("bad_socks_ver_0x%02x", hdr[0])
 	}
 	bindAddr, err := ReadSocksAddr(r)
 	if err != nil {
-		return SocksReply{}, fmt.Errorf("read reply bind addr: %w", err)
+		if hdr[1] != RepSuccess {
+			return SocksReply{Ver: hdr[0], Rep: hdr[1], Rsv: hdr[2]}, nil
+		}
+		return SocksReply{}, fmt.Errorf("reply_addr: %w", err)
 	}
 	return SocksReply{
 		Ver:  hdr[0],

@@ -443,6 +443,7 @@ func TestPublicFallbackModeWithMockHTTPAndDNS(t *testing.T) {
 
 	srv := startTestSocksServer(t, func(s *testSocksServer) {
 		s.fqdnMap["cp.cloudflare.com"] = "127.0.0.1"
+		s.fqdnMap["one.one.one.one"] = "127.0.0.1"
 		s.disableIPv6 = true
 	})
 

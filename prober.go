@@ -488,7 +488,6 @@ func runSelfConnectProbe(proxyAddr string, creds Credentials, atyp byte, selfHos
 }
 
 func runPublicConnectProbe(proxyAddr string, creds Credentials, atyp byte, host string, port uint16, hostHeader string, timeout time.Duration) CellResult {
-	start := time.Now()
 	res := CellResult{
 		Method:       CmdConnect,
 		AddrType:     AddrType(atyp),
@@ -498,12 +497,15 @@ func runPublicConnectProbe(proxyAddr string, creds Credentials, atyp byte, host 
 	}
 
 	candidates := []string{host}
-	if atyp == AtypIPv6 && host == "2606:4700::6810:84e5" {
+	if atyp == AtypIPv4 && host == "1.1.1.1" {
+		candidates = []string{"104.16.132.229", "1.1.1.1"}
+	} else if atyp == AtypIPv6 && host == "2606:4700::6810:84e5" {
 		candidates = []string{"2606:4700::6810:84e5", "2606:4700::6810:85e5", "2606:4700:4700::1111"}
 	}
 
 	var lastReason string
 	for _, candidate := range candidates {
+		attemptStart := time.Now()
 		target := SocksAddr{ATYP: atyp, Host: candidate, Port: port}
 		res.Target = target.String()
 
@@ -552,7 +554,7 @@ func runPublicConnectProbe(proxyAddr string, creds Credentials, atyp byte, host 
 		}
 
 		res.OK = true
-		res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
+		res.RTTMs = float64(time.Since(attemptStart).Microseconds()) / 1000.0
 		return res
 	}
 
@@ -737,7 +739,6 @@ func runSelfUDPProbe(proxyAddr, proxyHost string, creds Credentials, atyp byte, 
 }
 
 func runPublicUDPProbe(proxyAddr, proxyHost string, creds Credentials, atyp byte, dnsHost string, dnsPort uint16, timeout time.Duration) CellResult {
-	start := time.Now()
 	res := CellResult{
 		Method:       CmdUDPAssociate,
 		AddrType:     AddrType(atyp),
@@ -749,14 +750,17 @@ func runPublicUDPProbe(proxyAddr, proxyHost string, creds Credentials, atyp byte
 	candidates := []string{dnsHost}
 	if atyp == AtypIPv6 && dnsHost == "2606:4700::6810:84e5" {
 		candidates = []string{"2606:4700:4700::1111", "2001:4860:4860::8888", dnsHost}
+	} else if atyp == AtypDomain && dnsHost == "cp.cloudflare.com" {
+		candidates = []string{"one.one.one.one", "dns.google", dnsHost}
 	}
-
-	txidBytes := randomToken(2)
-	txid := binary.BigEndian.Uint16(txidBytes)
-	dnsQuery := buildDNSQuery(txid, "example.com")
 
 	var lastErr error
 	for _, host := range candidates {
+		attemptStart := time.Now()
+		txidBytes := randomToken(2)
+		txid := binary.BigEndian.Uint16(txidBytes)
+		dnsQuery := buildDNSQuery(txid, fmt.Sprintf("p%04x.example.com", txid))
+
 		target := SocksAddr{ATYP: atyp, Host: host, Port: dnsPort}
 		res.Target = target.String()
 
@@ -775,7 +779,7 @@ func runPublicUDPProbe(proxyAddr, proxyHost string, creds Credentials, atyp byte
 			continue
 		}
 		res.OK = true
-		res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
+		res.RTTMs = float64(time.Since(attemptStart).Microseconds()) / 1000.0
 		return res
 	}
 

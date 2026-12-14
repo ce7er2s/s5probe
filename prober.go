@@ -90,7 +90,7 @@ func ResolveStrategy(cfg ProbeConfig) TargetStrategy {
 		st.PublicIPv4 = "1.1.1.1"
 	}
 	if st.PublicIPv6 == "" {
-		st.PublicIPv6 = "2606:4700:4700::1111"
+		st.PublicIPv6 = "2606:4700::6810:84e5"
 	}
 	if st.PublicFQDN == "" {
 		st.PublicFQDN = "cp.cloudflare.com"
@@ -497,51 +497,66 @@ func runPublicConnectProbe(proxyAddr string, creds Credentials, atyp byte, host 
 		Via:          "public-http",
 	}
 
-	target := SocksAddr{ATYP: atyp, Host: host, Port: port}
-	res.Target = target.String()
-
-	conn, _, err := DialAndAuth(proxyAddr, creds, timeout)
-	if err != nil {
-		res.Reason = classifyErr(err)
-		return res
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-
-	rep, err := SendSocksCommand(conn, CmdConnect, target)
-	if err != nil {
-		res.Reason = classifyErr(err)
-		return res
-	}
-	res.ReplyCode = rep.Rep
-	res.BindAddr = rep.Bind.String()
-	if rep.Rep != RepSuccess {
-		res.Reason = ReplyCodeName(rep.Rep)
-		return res
+	candidates := []string{host}
+	if atyp == AtypIPv6 && host == "2606:4700::6810:84e5" {
+		candidates = []string{"2606:4700::6810:84e5", "2606:4700::6810:85e5", "2606:4700:4700::1111"}
 	}
 
-	if hostHeader == "" {
-		hostHeader = host
-	}
-	httpReq := fmt.Sprintf("HEAD /generate_204 HTTP/1.1\r\nHost: %s\r\nUser-Agent: s5probe/1.0\r\nConnection: close\r\n\r\n", hostHeader)
-	if _, err := conn.Write([]byte(httpReq)); err != nil {
-		res.Reason = "http_write_err"
+	var lastReason string
+	for _, candidate := range candidates {
+		target := SocksAddr{ATYP: atyp, Host: candidate, Port: port}
+		res.Target = target.String()
+
+		conn, _, err := DialAndAuth(proxyAddr, creds, timeout)
+		if err != nil {
+			res.Reason = classifyErr(err)
+			return res
+		}
+		_ = conn.SetDeadline(time.Now().Add(timeout))
+
+		rep, err := SendSocksCommand(conn, CmdConnect, target)
+		if err != nil {
+			_ = conn.Close()
+			lastReason = classifyErr(err)
+			continue
+		}
+		res.ReplyCode = rep.Rep
+		res.BindAddr = rep.Bind.String()
+		if rep.Rep != RepSuccess {
+			_ = conn.Close()
+			res.Reason = ReplyCodeName(rep.Rep)
+			return res
+		}
+
+		hdr := hostHeader
+		if hdr == "" {
+			hdr = candidate
+		}
+		httpReq := fmt.Sprintf("HEAD /generate_204 HTTP/1.1\r\nHost: %s\r\nUser-Agent: s5probe/1.0\r\nConnection: close\r\n\r\n", hdr)
+		if _, err := conn.Write([]byte(httpReq)); err != nil {
+			_ = conn.Close()
+			lastReason = "http_write_err"
+			continue
+		}
+
+		buf := make([]byte, 64)
+		n, err := io.ReadAtLeast(conn, buf, 12)
+		_ = conn.Close()
+		if err != nil {
+			lastReason = "http_" + classifyErr(err)
+			continue
+		}
+		if !bytes.HasPrefix(buf[:n], []byte("HTTP/1.")) {
+			lastReason = "invalid_http_resp"
+			continue
+		}
+
+		res.OK = true
+		res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
 		return res
 	}
 
-	buf := make([]byte, 64)
-	n, err := io.ReadAtLeast(conn, buf, 12)
-	if err != nil {
-		res.Reason = "http_" + classifyErr(err)
-		return res
-	}
-	if !bytes.HasPrefix(buf[:n], []byte("HTTP/1.")) {
-		res.Reason = "invalid_http_resp"
-		return res
-	}
-
-	res.OK = true
-	res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
+	res.Reason = lastReason
 	return res
 }
 
@@ -731,27 +746,42 @@ func runPublicUDPProbe(proxyAddr, proxyHost string, creds Credentials, atyp byte
 		Via:          "public-dns",
 	}
 
-	target := SocksAddr{ATYP: atyp, Host: dnsHost, Port: dnsPort}
-	res.Target = target.String()
+	candidates := []string{dnsHost}
+	if atyp == AtypIPv6 && dnsHost == "2606:4700::6810:84e5" {
+		candidates = []string{"2606:4700:4700::1111", "2001:4860:4860::8888", dnsHost}
+	}
 
 	txidBytes := randomToken(2)
 	txid := binary.BigEndian.Uint16(txidBytes)
 	dnsQuery := buildDNSQuery(txid, "example.com")
 
-	replyPayload, bindEndpoint, repCode, err := exchangeUDPViaProxy(proxyAddr, proxyHost, creds, target, dnsQuery, timeout)
-	res.ReplyCode = repCode
-	res.BindAddr = bindEndpoint
-	if err != nil {
-		res.Reason = err.Error()
-		return res
-	}
-	if err := validateDNSResponse(replyPayload, txid); err != nil {
-		res.Reason = err.Error()
+	var lastErr error
+	for _, host := range candidates {
+		target := SocksAddr{ATYP: atyp, Host: host, Port: dnsPort}
+		res.Target = target.String()
+
+		replyPayload, bindEndpoint, repCode, err := exchangeUDPViaProxy(proxyAddr, proxyHost, creds, target, dnsQuery, timeout)
+		res.ReplyCode = repCode
+		res.BindAddr = bindEndpoint
+		if err != nil {
+			lastErr = err
+			if repCode != RepSuccess {
+				break
+			}
+			continue
+		}
+		if err := validateDNSResponse(replyPayload, txid); err != nil {
+			lastErr = err
+			continue
+		}
+		res.OK = true
+		res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
 		return res
 	}
 
-	res.OK = true
-	res.RTTMs = float64(time.Since(start).Microseconds()) / 1000.0
+	if lastErr != nil {
+		res.Reason = lastErr.Error()
+	}
 	return res
 }
 

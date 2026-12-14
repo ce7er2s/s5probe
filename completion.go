@@ -83,7 +83,7 @@ _s5probe() {
         '--self-v6[override local IPv6 address]:ipv6:' \
         '--self-fqdn[override local FQDN]:domain:_hosts' \
         '--pub-v4[public IPv4 endpoint]:ipv4:(1.1.1.1 8.8.8.8)' \
-        '--pub-v6[public IPv6 endpoint]:ipv6:(2606\:4700\:4700\:\:1111 2001\:4860\:4860\:\:8888)' \
+        '--pub-v6[public IPv6 endpoint]:ipv6:(2606\:4700\:\:6810\:84e5 2606\:4700\:4700\:\:1111)' \
         '--pub-fqdn[public FQDN endpoint]:domain:(cp.cloudflare.com connectivitycheck.gstatic.com)' \
         '(-j --json)'{-j,--json}'[output report as JSON]' \
         '(-q --quiet)'{-q,--quiet}'[suppress normal output]' \
@@ -109,7 +109,7 @@ complete -c s5probe -l self-v4 -r -d "Override local IPv4 address"
 complete -c s5probe -l self-v6 -r -d "Override local IPv6 address"
 complete -c s5probe -l self-fqdn -r -d "Override local FQDN"
 complete -c s5probe -l pub-v4 -r -a "1.1.1.1 8.8.8.8" -d "Public IPv4 endpoint"
-complete -c s5probe -l pub-v6 -r -a "2606:4700:4700::1111 2001:4860:4860::8888" -d "Public IPv6 endpoint"
+complete -c s5probe -l pub-v6 -r -a "2606:4700::6810:84e5 2606:4700:4700::1111" -d "Public IPv6 endpoint"
 complete -c s5probe -l pub-fqdn -r -a "cp.cloudflare.com connectivitycheck.gstatic.com" -d "Public FQDN endpoint"
 complete -c s5probe -s j -l json -d "Output report as JSON"
 complete -c s5probe -s q -l quiet -d "Suppress normal output"

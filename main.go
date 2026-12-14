@@ -36,6 +36,7 @@ type cliOptions struct {
 	pubV4      string
 	pubV6      string
 	pubFQDN    string
+	completion string
 	jsonOut    bool
 	quiet      bool
 	verbose    bool
@@ -72,9 +73,10 @@ var (
 		"self-v4":   true,
 		"self-v6":   true,
 		"self-fqdn": true,
-		"pub-v4":    true,
-		"pub-v6":    true,
-		"pub-fqdn":  true,
+		"pub-v4":     true,
+		"pub-v6":     true,
+		"pub-fqdn":   true,
+		"completion": true,
 	}
 )
 
@@ -106,6 +108,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.pubV4, "pub-v4", "1.1.1.1", "")
 	fs.StringVar(&opts.pubV6, "pub-v6", "2606:4700:4700::1111", "")
 	fs.StringVar(&opts.pubFQDN, "pub-fqdn", "cp.cloudflare.com", "")
+	fs.StringVar(&opts.completion, "completion", "", "")
 	fs.BoolVar(&opts.jsonOut, "j", false, "")
 	fs.BoolVar(&opts.jsonOut, "json", false, "")
 	fs.BoolVar(&opts.quiet, "q", false, "")
@@ -139,6 +142,13 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	}
 	if opts.version {
 		printVersion(stdout)
+		return exitOK
+	}
+	if opts.completion != "" {
+		if err := WriteCompletionScript(stdout, opts.completion); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", progName, err)
+			return exitUsage
+		}
 		return exitOK
 	}
 
@@ -417,7 +427,8 @@ func printShortUsage(w io.Writer) {
 	fmt.Fprintf(w, "       [--self-v4 IP] [--self-v6 IP] [--self-fqdn DOMAIN]\n")
 	fmt.Fprintf(w, "       [--pub-v4 IP] [--pub-v6 IP] [--pub-fqdn DOMAIN]\n")
 	fmt.Fprintf(w, "       [--parallel] [--sequential] [--json] [--quiet] [--verbose]\n")
-	fmt.Fprintf(w, "       [--version] [--usage] [--help] [socks5://][USER:PASS@]HOST[:PORT]\n")
+	fmt.Fprintf(w, "       [--completion SHELL] [--version] [--usage] [--help]\n")
+	fmt.Fprintf(w, "       [socks5://][USER:PASS@]HOST[:PORT]\n")
 }
 
 func printHelp(w io.Writer) {
@@ -439,6 +450,7 @@ func printHelp(w io.Writer) {
 	fmt.Fprintf(w, "  -j, --json               output report as JSON\n")
 	fmt.Fprintf(w, "  -q, --quiet              suppress normal output, exit status only\n")
 	fmt.Fprintf(w, "  -v, --verbose            display probe mechanism and bound relay endpoints\n")
+	fmt.Fprintf(w, "      --completion SHELL   generate shell completion script (bash, zsh, fish, powershell)\n")
 	fmt.Fprintf(w, "  -V, --version            output version information and exit\n")
 	fmt.Fprintf(w, "      --usage              give a short usage message\n")
 	fmt.Fprintf(w, "  -h, --help               display this help and exit\n\n")

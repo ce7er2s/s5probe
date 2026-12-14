@@ -489,6 +489,17 @@ func TestGNUFlagsHelpUsageVersion(t *testing.T) {
 			t.Errorf("flag %s produced empty stdout", flagArg)
 		}
 	}
+
+	for _, sh := range []string{"bash", "zsh", "fish", "powershell"} {
+		var stdout, stderr bytes.Buffer
+		code := runCLI([]string{"--completion", sh}, &stdout, &stderr)
+		if code != exitOK {
+			t.Errorf("--completion %s exited with %d, stderr=%s", sh, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "s5probe") {
+			t.Errorf("--completion %s missing s5probe in script", sh)
+		}
+	}
 }
 
 func TestClusteredFlagsAndTruncatedReply(t *testing.T) {
